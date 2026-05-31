@@ -1,0 +1,29 @@
+[build-system]
+requires      = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name            = "irdesk"
+version         = "0.1.0"
+requires-python = ">=3.11"
+dependencies    = []          # finance/ has zero runtime deps
+
+[project.optional-dependencies]
+rest = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.29",
+    "pydantic>=2.0",
+]
+mcp = [
+    "mcp>=1.9",               # FastMCP high-level API
+]
+dev = [
+    "irdesk[rest,mcp]",
+    "pytest",
+    "httpx",                  # FastAPI TestClient transport
+]
+
+[tool.setuptools]
+# Flat layout: finance/, step1_rest/, step2_mcp/ are packages at the repo root.
+# Running `pip install -e .` from irdesk/ makes all three importable.
+packages = ["finance", "step1_rest", "step2_mcp"]
