@@ -2,9 +2,11 @@
 
 A step-by-step exercise for understanding **Model Context Protocol (MCP)** servers.
 
-We expose the same three interest-rate functions in two ways:
+We expose the same three interest-rate functions in four ways:
 1. **Step 1** — classic HTTP REST API (FastAPI)
-2. **Step 2** — MCP server (FastMCP)
+2. **Step 2** — MCP server (FastMCP) — direct library access
+3. **Step 3** — MCP server wrapping the deployed REST API via HTTP
+4. **Step 4** — MCP auto-generated from FastAPI's OpenAPI spec (2-line upgrade)
 
 The *business logic never changes*. Only the protocol layer does.
 
@@ -139,7 +141,7 @@ curl -s -X POST http://localhost:8000/swap/price \
   }' | python -m json.tool
 ```
 
-### Run Step 2 — MCP Server
+### Run Step 2 — MCP Server (direct library)
 
 ```bash
 # stdio mode (what Claude Code and Claude Desktop use)
@@ -150,7 +152,7 @@ python -m step2_mcp.main --sse
 # → listening on http://localhost:8001/sse
 ```
 
-**Register with Claude Code** (add to `.claude/mcp_servers.json`):
+**Register with Claude Code** (`.claude/mcp_servers.json`):
 ```json
 {
   "ir-desk": {
@@ -160,8 +162,39 @@ python -m step2_mcp.main --sse
   }
 }
 ```
-Once registered, Claude can call `bootstrap_curve`, `price_irs`, and
-`convert_rate` directly — no URL, no JSON shape, no prompt engineering needed.
+
+### Run Step 3 — MCP over REST (legacy adapter)
+
+```bash
+# The REST server must already be running on :8000
+uvicorn step1_rest.main:app --port 8000 &
+
+# The MCP adapter wraps it
+python -m step3_mcp_over_rest.main         # stdio
+python -m step3_mcp_over_rest.main --sse   # SSE on :8002
+```
+
+**Register the remote REST server with Claude** (no subprocess — just a URL):
+```json
+{
+  "ir-desk": { "url": "http://ir-desk.company.com:8002/sse" }
+}
+```
+
+### Run Step 4 — Auto-generation via fastapi-mcp
+
+```bash
+pip install fastapi-mcp
+uvicorn step4_fastapi_mcp.main:app --port 8000
+# MCP endpoint auto-mounted at http://localhost:8000/mcp
+```
+
+**Register**:
+```json
+{
+  "ir-desk": { "url": "http://localhost:8000/mcp" }
+}
+```
 
 ---
 
@@ -186,6 +219,69 @@ What you will see:
 
 The `finance/` imports are **byte-for-byte identical** in both files.
 The financial logic is untouched. Only the protocol wrapper changed.
+
+---
+
+## Making a legacy REST API AI-compatible
+
+Three strategies, roughly in order of effort vs. control:
+
+### Strategy 1 — Manual HTTP wrapper (`step3_mcp_over_rest/`)
+
+Write an MCP server whose tools call the REST API via `httpx`. Nothing
+changes on the deployed server. Works for any HTTP API in any language.
+
+```
+Claude → MCP protocol → step3_mcp_over_rest/main.py → HTTP → deployed server
+```
+
+**When to use**: you don't own the server code; or you want to reshape
+the API surface for better LLM ergonomics (see the impedance-mismatch
+discussion in `step3_mcp_over_rest/main.py`).
+
+### Strategy 2 — Auto-generation via fastapi-mcp (`step4_fastapi_mcp/`)
+
+If the server is FastAPI, two lines mount an MCP SSE endpoint alongside
+the existing REST routes. FastAPI already generates an OpenAPI spec;
+`fastapi-mcp` turns each operation into an MCP tool automatically.
+
+```python
+from fastapi_mcp import FastApiMCP
+FastApiMCP(app).mount()   # adds GET /mcp to the running app
+```
+
+**Limitation**: tool names are path-derived (`curve_bootstrap` not
+`bootstrap_curve`), descriptions are REST-doc terse, and the LLM gets
+no composition hints. Good for large APIs where manual wrapping is
+impractical; invest in docstring quality to compensate.
+
+### Strategy 3 — Generic OpenAPI-to-MCP proxy
+
+Community tools (e.g. `openapi-mcp-server`) fetch any `/openapi.json`
+and produce an MCP server. Language-agnostic. Same limitations as
+strategy 2 on description quality.
+
+---
+
+### The impedance mismatch problem
+
+REST APIs are typically designed **stateless per-request**: every call
+supplies all context it needs (deposits + swap_rates + notional...).
+MCP tools are designed for **composition**: `bootstrap_curve` returns a
+curve object that flows directly into `price_irs`.
+
+When wrapping a stateless REST API manually (Strategy 1), you must
+decide which interface to expose:
+
+| Option | Tool interface | Consequence |
+|--------|---------------|-------------|
+| Mirror REST | `price_irs(deposits, swap_rates, notional, ...)` | Claude re-supplies market data every time; no composition |
+| Reshape for MCP | `price_irs(curve, notional, ...)` | Natural composition; adapter bridges the mismatch internally |
+
+`step3_mcp_over_rest/main.py` implements the reshape option: it accepts
+a pre-built curve dict and reconstructs simple-rate quotes from the
+discount factors before posting to `/swap/price`. The mismatch is hidden
+from Claude inside the adapter.
 
 ---
 

@@ -17,13 +17,19 @@ rest = [
 mcp = [
     "mcp>=1.9",               # FastMCP high-level API
 ]
-dev = [
+proxy = [
+    "mcp>=1.9",
+    "httpx>=0.27",            # async HTTP client for the REST adapter
+]
+autogen = [
     "irdesk[rest,mcp]",
+    "fastapi-mcp>=0.1",       # auto-generates MCP tools from FastAPI's OpenAPI spec
+]
+dev = [
+    "irdesk[rest,mcp,proxy]",
     "pytest",
-    "httpx",                  # FastAPI TestClient transport
+    "httpx",
 ]
 
 [tool.setuptools]
-# Flat layout: finance/, step1_rest/, step2_mcp/ are packages at the repo root.
-# Running `pip install -e .` from irdesk/ makes all three importable.
-packages = ["finance", "step1_rest", "step2_mcp"]
+packages = ["finance", "step1_rest", "step2_mcp", "step3_mcp_over_rest", "step4_fastapi_mcp"]
